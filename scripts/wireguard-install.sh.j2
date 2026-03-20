@@ -1,0 +1,188 @@
+#!/bin/bash
+#
+# Non-interactive WireGuard installer for autowire
+# Based on https://github.com/Nyr/wireguard-install (MIT License)
+# All interactive prompts removed; values are templated by autowire.
+
+set -e
+
+PORT={{ port }}
+CLIENT="{{ client_name }}"
+DNS="{{ dns }}"
+SERVER_IP="{{ server_ip }}"
+
+# Detect OS
+if grep -qs "ubuntu" /etc/os-release; then
+    os="ubuntu"
+    os_version=$(grep 'VERSION_ID' /etc/os-release | cut -d '"' -f 2 | tr -d '.')
+elif [[ -e /etc/debian_version ]]; then
+    os="debian"
+    os_version=$(grep -oE '[0-9]+' /etc/debian_version | head -1)
+elif [[ -e /etc/almalinux-release || -e /etc/rocky-release || -e /etc/centos-release ]]; then
+    os="centos"
+    os_version=$(grep -shoE '[0-9]+' /etc/almalinux-release /etc/rocky-release /etc/centos-release | head -1)
+elif [[ -e /etc/fedora-release ]]; then
+    os="fedora"
+    os_version=$(grep -oE '[0-9]+' /etc/fedora-release | head -1)
+else
+    echo "Unsupported distribution."
+    exit 1
+fi
+
+if [[ "$os" == "ubuntu" && "$os_version" -lt 2204 ]]; then
+    echo "Ubuntu 22.04 or higher required."
+    exit 1
+fi
+
+if [[ "$os" == "debian" && "$os_version" -lt 11 ]]; then
+    echo "Debian 11 or higher required."
+    exit 1
+fi
+
+if [[ "$os" == "centos" && "$os_version" -lt 9 ]]; then
+    echo "CentOS/AlmaLinux/Rocky 9 or higher required."
+    exit 1
+fi
+
+if ! grep -q sbin <<< "$PATH"; then
+    export PATH="/usr/local/sbin:/usr/sbin:/sbin:$PATH"
+fi
+
+# Detect if BoringTun is needed
+use_boringtun="0"
+if systemd-detect-virt -cq 2>/dev/null; then
+    if ! grep -q '^wireguard ' /proc/modules 2>/dev/null; then
+        use_boringtun="1"
+    fi
+fi
+
+if [[ "$EUID" -ne 0 ]]; then
+    echo "This script must be run as root."
+    exit 1
+fi
+
+# Get the server's internal IP for NAT
+ip=$(ip -4 addr | grep inet | grep -vE '127(\.[0-9]{1,3}){3}' | cut -d '/' -f 1 | grep -oE '[0-9]{1,3}(\.[0-9]{1,3}){3}' | head -1)
+
+# Install WireGuard
+if [[ "$use_boringtun" -eq 0 ]]; then
+    if [[ "$os" == "ubuntu" || "$os" == "debian" ]]; then
+        apt-get update -qq
+        apt-get install -y -qq wireguard qrencode > /dev/null
+    elif [[ "$os" == "centos" ]]; then
+        dnf install -y -q epel-release
+        dnf install -y -q wireguard-tools qrencode
+    elif [[ "$os" == "fedora" ]]; then
+        dnf install -y -q wireguard-tools qrencode
+        mkdir -p /etc/wireguard/
+    fi
+else
+    if [[ "$os" == "ubuntu" || "$os" == "debian" ]]; then
+        apt-get update -qq
+        apt-get install -y -qq qrencode ca-certificates > /dev/null
+        apt-get install -y -qq wireguard-tools --no-install-recommends > /dev/null
+    elif [[ "$os" == "centos" ]]; then
+        dnf install -y -q epel-release
+        dnf install -y -q wireguard-tools qrencode ca-certificates tar
+    elif [[ "$os" == "fedora" ]]; then
+        dnf install -y -q wireguard-tools qrencode ca-certificates tar
+        mkdir -p /etc/wireguard/
+    fi
+    { wget -qO- https://wg.nyr.be/1/latest/download 2>/dev/null || curl -sL https://wg.nyr.be/1/latest/download ; } | tar xz -C /usr/local/sbin/ --wildcards 'boringtun-*/boringtun' --strip-components 1
+    mkdir -p /etc/systemd/system/wg-quick@wg0.service.d/
+    echo "[Service]
+Environment=WG_QUICK_USERSPACE_IMPLEMENTATION=boringtun
+Environment=WG_SUDO=1" > /etc/systemd/system/wg-quick@wg0.service.d/boringtun.conf
+fi
+
+# Generate server config
+server_private_key=$(wg genkey)
+cat << EOF > /etc/wireguard/wg0.conf
+# Do not alter the commented lines
+# They are used by autowire
+# ENDPOINT ${SERVER_IP}
+
+[Interface]
+Address = 10.7.0.1/24
+PrivateKey = ${server_private_key}
+ListenPort = ${PORT}
+
+EOF
+chmod 600 /etc/wireguard/wg0.conf
+
+# Enable IP forwarding
+echo 'net.ipv4.ip_forward=1' > /etc/sysctl.d/99-wireguard-forward.conf
+echo 1 > /proc/sys/net/ipv4/ip_forward
+
+# Set up firewall rules
+if systemctl is-active --quiet firewalld.service 2>/dev/null; then
+    firewall-cmd --add-port="${PORT}"/udp
+    firewall-cmd --zone=trusted --add-source=10.7.0.0/24
+    firewall-cmd --permanent --add-port="${PORT}"/udp
+    firewall-cmd --permanent --zone=trusted --add-source=10.7.0.0/24
+    firewall-cmd --direct --add-rule ipv4 nat POSTROUTING 0 -s 10.7.0.0/24 ! -d 10.7.0.0/24 -j SNAT --to "${ip}"
+    firewall-cmd --permanent --direct --add-rule ipv4 nat POSTROUTING 0 -s 10.7.0.0/24 ! -d 10.7.0.0/24 -j SNAT --to "${ip}"
+else
+    # Install iptables if not present
+    if ! hash iptables 2>/dev/null; then
+        if [[ "$os" == "ubuntu" || "$os" == "debian" ]]; then
+            apt-get install -y -qq iptables > /dev/null
+        fi
+    fi
+    iptables_path=$(command -v iptables)
+    if [[ $(systemd-detect-virt 2>/dev/null) == "openvz" ]] && readlink -f "$(command -v iptables)" | grep -q "nft" && hash iptables-legacy 2>/dev/null; then
+        iptables_path=$(command -v iptables-legacy)
+    fi
+    cat << RULES > /etc/systemd/system/wg-iptables.service
+[Unit]
+After=network-online.target
+Wants=network-online.target
+[Service]
+Type=oneshot
+ExecStart=${iptables_path} -w 5 -t nat -A POSTROUTING -s 10.7.0.0/24 ! -d 10.7.0.0/24 -j SNAT --to ${ip}
+ExecStart=${iptables_path} -w 5 -I INPUT -p udp --dport ${PORT} -j ACCEPT
+ExecStart=${iptables_path} -w 5 -I FORWARD -s 10.7.0.0/24 -j ACCEPT
+ExecStart=${iptables_path} -w 5 -I FORWARD -m state --state RELATED,ESTABLISHED -j ACCEPT
+ExecStop=${iptables_path} -w 5 -t nat -D POSTROUTING -s 10.7.0.0/24 ! -d 10.7.0.0/24 -j SNAT --to ${ip}
+ExecStop=${iptables_path} -w 5 -D INPUT -p udp --dport ${PORT} -j ACCEPT
+ExecStop=${iptables_path} -w 5 -D FORWARD -s 10.7.0.0/24 -j ACCEPT
+ExecStop=${iptables_path} -w 5 -D FORWARD -m state --state RELATED,ESTABLISHED -j ACCEPT
+RemainAfterExit=yes
+[Install]
+WantedBy=multi-user.target
+RULES
+    systemctl enable --now wg-iptables.service
+fi
+
+# Generate client config
+client_private_key=$(wg genkey)
+client_psk=$(wg genpsk)
+
+cat << EOF >> /etc/wireguard/wg0.conf
+# BEGIN_PEER ${CLIENT}
+[Peer]
+PublicKey = $(echo "${client_private_key}" | wg pubkey)
+PresharedKey = ${client_psk}
+AllowedIPs = 10.7.0.2/32
+# END_PEER ${CLIENT}
+EOF
+
+cat << EOF > ~/"${CLIENT}".conf
+[Interface]
+Address = 10.7.0.2/24
+DNS = ${DNS}
+PrivateKey = ${client_private_key}
+
+[Peer]
+PublicKey = $(echo "${server_private_key}" | wg pubkey)
+PresharedKey = ${client_psk}
+AllowedIPs = 0.0.0.0/0, ::/0
+Endpoint = ${SERVER_IP}:${PORT}
+PersistentKeepalive = 25
+EOF
+
+# Start WireGuard
+systemctl enable --now wg-quick@wg0.service
+
+echo "WireGuard installation complete."
+echo "Client config: ~/${CLIENT}.conf"

@@ -1,0 +1,7 @@
+[defaults]
+region = "us-east-1"
+instance_type = "t3.micro"
+port = 51820
+dns = "1.1.1.1, 1.0.0.1"
+client_name = "autowire"
+ssh_user = "ubuntu"

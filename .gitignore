@@ -1,5 +1,6 @@
 *.pem
 *.ovpn
+*.conf
 rec.sh
 test.sh
 test.log
@@ -7,3 +8,15 @@ regions
 .DS_Store
 .vscode
 *.bak
+.venv/
+__pycache__/
+*.pyc
+*.egg-info/
+dist/
+build/
+.ruff_cache/
+.pytest_cache/
+autowire.toml
+uv.lock
+CLAUDE.MD
+CLAUDE.md

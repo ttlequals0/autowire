@@ -1,0 +1,42 @@
+[project]
+name = "autowire"
+version = "0.1.0"
+description = "On-demand AWS WireGuard endpoint deployment tool"
+readme = "README.md"
+license = "MIT"
+requires-python = ">=3.11"
+dependencies = [
+    "boto3>=1.35.0",
+    "paramiko>=3.5.0",
+    "typer>=0.15.0",
+    "jinja2>=3.1.0",
+    "rich>=13.0.0",
+]
+
+[project.scripts]
+autowire = "autowire.cli:app"
+
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[tool.hatch.build.targets.wheel]
+packages = ["autowire"]
+artifacts = ["scripts/*.j2"]
+
+[tool.ruff]
+target-version = "py311"
+line-length = 100
+exclude = ["scripts/*.py"]
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "W"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+
+[dependency-groups]
+dev = [
+    "pytest>=8.0.0",
+    "ruff>=0.8.0",
+]
