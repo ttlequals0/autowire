@@ -1,0 +1,9 @@
+*.pem
+*.ovpn
+rec.sh
+test.sh
+test.log
+regions
+.DS_Store
+.vscode
+*.bak
