@@ -1,4 +1,6 @@
-from autowire.wireguard import render_install_script
+import pytest
+
+from autowire.wireguard import render_install_script, validate_template_inputs
 
 
 def test_render_install_script_defaults():
@@ -42,3 +44,37 @@ def test_render_install_script_has_os_detection():
 def test_render_install_script_has_boringtun_fallback():
     script = render_install_script(server_ip="1.2.3.4")
     assert "boringtun" in script
+
+
+def test_validate_rejects_shell_injection_in_client_name():
+    with pytest.raises(ValueError, match="Invalid client_name"):
+        validate_template_inputs("1.2.3.4", 51820, "1.1.1.1", '"; rm -rf / #')
+
+
+def test_validate_rejects_path_traversal_in_client_name():
+    with pytest.raises(ValueError, match="Invalid client_name"):
+        validate_template_inputs("1.2.3.4", 51820, "1.1.1.1", "../../etc/shadow")
+
+
+def test_validate_rejects_bad_dns():
+    with pytest.raises(ValueError, match="Invalid DNS"):
+        validate_template_inputs("1.2.3.4", 51820, "not-a-dns; whoami", "autowire")
+
+
+def test_validate_rejects_bad_server_ip():
+    with pytest.raises(ValueError, match="Invalid server IP"):
+        validate_template_inputs("not-an-ip", 51820, "1.1.1.1", "autowire")
+
+
+def test_validate_rejects_bad_port():
+    with pytest.raises(ValueError, match="Invalid port"):
+        validate_template_inputs("1.2.3.4", 99999, "1.1.1.1", "autowire")
+
+
+def test_validate_rejects_string_port():
+    with pytest.raises(ValueError, match="Invalid port"):
+        validate_template_inputs("1.2.3.4", "51820; whoami", "1.1.1.1", "autowire")
+
+
+def test_validate_accepts_valid_inputs():
+    validate_template_inputs("10.0.0.1", 51820, "8.8.8.8, 8.8.4.4", "my-device_01")

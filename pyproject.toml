@@ -22,12 +22,10 @@ build-backend = "hatchling.build"
 
 [tool.hatch.build.targets.wheel]
 packages = ["autowire"]
-artifacts = ["scripts/*.j2"]
 
 [tool.ruff]
 target-version = "py311"
 line-length = 100
-exclude = ["scripts/*.py"]
 
 [tool.ruff.lint]
 select = ["E", "F", "I", "W"]

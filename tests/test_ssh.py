@@ -55,7 +55,7 @@ def test_session_execute_with_sudo(mock_ssh_cls):
     with SSHSession("1.2.3.4", "ubuntu", "/path/to/key.pem") as ssh:
         ssh.execute("apt update", sudo=True)
 
-    mock_client.exec_command.assert_called_once_with("sudo apt update")
+    mock_client.exec_command.assert_called_once_with("sudo bash -c 'apt update'")
 
 
 @patch("autowire.ssh.paramiko.SSHClient")

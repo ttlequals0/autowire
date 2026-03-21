@@ -1,3 +1,4 @@
+import shlex
 import socket
 import time
 from pathlib import Path
@@ -56,14 +57,15 @@ class SSHSession:
     def execute(self, command: str, sudo: bool = False) -> ExecResult:
         """Run a command on the remote host."""
         if sudo:
-            command = f"sudo {command}"
+            command = f"sudo bash -c {shlex.quote(command)}"
         stdin, stdout, stderr = self._client.exec_command(command)
+        # Drain stdout/stderr BEFORE recv_exit_status to avoid paramiko deadlock.
+        # If the remote command fills the channel buffer, recv_exit_status blocks
+        # waiting for exit while the process blocks waiting for the buffer to drain.
+        out = stdout.read().decode("utf-8", errors="replace")
+        err = stderr.read().decode("utf-8", errors="replace")
         exit_code = stdout.channel.recv_exit_status()
-        return ExecResult(
-            stdout=stdout.read().decode("utf-8", errors="replace"),
-            stderr=stderr.read().decode("utf-8", errors="replace"),
-            exit_code=exit_code,
-        )
+        return ExecResult(stdout=out, stderr=err, exit_code=exit_code)
 
     def upload_file(self, local_path: str | Path, remote_path: str) -> None:
         """Upload a local file to the remote host via SFTP."""

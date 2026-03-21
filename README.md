@@ -25,6 +25,14 @@ cd autowire
 uv sync
 ```
 
+To install `autowire` as a standalone command (no `uv run` prefix needed):
+
+```bash
+uv pip install -e .
+```
+
+To update, `git pull`. Editable installs pick up code changes immediately. Run `uv sync` if dependencies changed.
+
 ## Quick start
 
 ```bash
@@ -51,6 +59,7 @@ autowire terminate --region us-east-1 --instance-id i-xxxx
 | `autowire create` | Spin up a WireGuard endpoint |
 | `autowire terminate` | Tear down an endpoint |
 | `autowire status` | List running instances in a region |
+| `autowire cleanup` | Remove all autowire resources in a region |
 | `autowire keygen` | Generate an AWS SSH keypair |
 | `autowire delete-key` | Delete a keypair from AWS |
 | `autowire version` | Print version |
