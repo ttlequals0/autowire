@@ -1,3 +1,4 @@
+import time
 from functools import lru_cache
 from pathlib import Path
 from typing import NamedTuple
@@ -6,6 +7,20 @@ import boto3
 from botocore.exceptions import ClientError
 
 PROJECT_TAG = "autowire"
+_PROJECT_FILTER = {"Name": "tag:Project", "Values": [PROJECT_TAG]}
+
+
+def _tag_spec(resource_type: str) -> list[dict]:
+    """Build a TagSpecifications block for an AWS resource."""
+    return [
+        {
+            "ResourceType": resource_type,
+            "Tags": [
+                {"Key": "Name", "Value": PROJECT_TAG},
+                {"Key": "Project", "Value": PROJECT_TAG},
+            ],
+        }
+    ]
 
 
 class InstanceInfo(NamedTuple):
@@ -102,6 +117,7 @@ def get_or_create_security_group(
         GroupName=group_name,
         Description="Autowire WireGuard VPN security group",
         VpcId=vpc_id,
+        TagSpecifications=_tag_spec("security-group"),
     )
     sg_id = response["GroupId"]
 
@@ -153,15 +169,7 @@ def create_instance(
         SecurityGroupIds=[sg_id],
         MinCount=1,
         MaxCount=1,
-        TagSpecifications=[
-            {
-                "ResourceType": "instance",
-                "Tags": [
-                    {"Key": "Name", "Value": PROJECT_TAG},
-                    {"Key": "Project", "Value": PROJECT_TAG},
-                ],
-            }
-        ],
+        TagSpecifications=_tag_spec("instance"),
     )
     instance_id = response["Instances"][0]["InstanceId"]
 
@@ -177,14 +185,21 @@ def create_instance(
     return InstanceInfo(instance_id=instance_id, public_ip=public_ip)
 
 
-def get_instances(region: str) -> list[InstanceStatus]:
-    """List running autowire instances in a region."""
+def get_instances(
+    region: str, states: list[str] | None = None
+) -> list[InstanceStatus]:
+    """List autowire instances in a region, filtered by state.
+
+    Defaults to running instances only.
+    """
+    if states is None:
+        states = ["running"]
     ec2 = get_ec2_client(region)
     paginator = ec2.get_paginator("describe_instances")
     pages = paginator.paginate(
         Filters=[
-            {"Name": "tag:Project", "Values": [PROJECT_TAG]},
-            {"Name": "instance-state-name", "Values": ["running"]},
+            _PROJECT_FILTER,
+            {"Name": "instance-state-name", "Values": states},
         ]
     )
     instances = []
@@ -215,7 +230,10 @@ def create_keypair(region: str, key_name: str, save_dir: str | Path = ".") -> Pa
     save_dir = Path(save_dir)
 
     try:
-        response = ec2.create_key_pair(KeyName=key_name)
+        response = ec2.create_key_pair(
+            KeyName=key_name,
+            TagSpecifications=_tag_spec("key-pair"),
+        )
     except ClientError as e:
         if e.response["Error"]["Code"] == "InvalidKeyPair.Duplicate":
             raise RuntimeError(f"Keypair '{key_name}' already exists in {region}") from e
@@ -233,3 +251,58 @@ def delete_keypair(region: str, key_name: str) -> bool:
     ec2 = get_ec2_client(region)
     ec2.delete_key_pair(KeyName=key_name)
     return True
+
+
+def get_security_groups(region: str) -> list[dict]:
+    """Find security groups tagged Project=autowire."""
+    ec2 = get_ec2_client(region)
+    response = ec2.describe_security_groups(Filters=[_PROJECT_FILTER])
+    return [
+        {"GroupId": sg["GroupId"], "GroupName": sg["GroupName"]}
+        for sg in response.get("SecurityGroups", [])
+    ]
+
+
+def delete_security_group(region: str, sg_id: str, retries: int = 5, delay: int = 10) -> bool:
+    """Delete a security group by ID, retrying on DependencyViolation.
+
+    After instance termination, AWS may take a few seconds to release the
+    network interface that references the security group.
+    """
+    ec2 = get_ec2_client(region)
+    for attempt in range(retries):
+        try:
+            ec2.delete_security_group(GroupId=sg_id)
+            return True
+        except ClientError as e:
+            if e.response["Error"]["Code"] == "DependencyViolation" and attempt < retries - 1:
+                time.sleep(delay)
+            else:
+                raise
+    return False  # unreachable, but satisfies type checker
+
+
+def get_keypairs(region: str) -> list[dict]:
+    """Find keypairs tagged Project=autowire."""
+    ec2 = get_ec2_client(region)
+    response = ec2.describe_key_pairs(Filters=[_PROJECT_FILTER])
+    return [
+        {"KeyName": kp["KeyName"], "KeyPairId": kp["KeyPairId"]}
+        for kp in response.get("KeyPairs", [])
+    ]
+
+
+def terminate_all_instances(region: str, instance_ids: list[str]) -> list[str]:
+    """Terminate the given instances and wait for termination.
+
+    Returns list of terminated instance IDs.
+    """
+    if not instance_ids:
+        return []
+
+    ec2 = get_ec2_client(region)
+    ec2.terminate_instances(InstanceIds=instance_ids)
+    waiter = ec2.get_waiter("instance_terminated")
+    waiter.wait(InstanceIds=instance_ids)
+
+    return instance_ids

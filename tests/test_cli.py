@@ -81,3 +81,68 @@ def test_create_requires_key_name():
     result = runner.invoke(app, ["create", "--region", "us-east-1", "-y"])
     assert result.exit_code == 1
     assert "key-name" in result.output.lower()
+
+
+def test_cleanup_in_help():
+    result = runner.invoke(app, ["--help"])
+    assert "cleanup" in result.output
+
+
+def test_cleanup_requires_region():
+    result = runner.invoke(app, ["cleanup"])
+    assert result.exit_code == 1
+    assert "region" in result.output.lower()
+
+
+@patch("autowire.cli.get_keypairs")
+@patch("autowire.cli.get_security_groups")
+@patch("autowire.cli.get_instances")
+def test_cleanup_no_resources(mock_instances, mock_sgs, mock_kps):
+    mock_instances.return_value = []
+    mock_sgs.return_value = []
+    mock_kps.return_value = []
+    result = runner.invoke(app, ["cleanup", "--region", "us-east-1", "-y", "--include-keys"])
+    assert result.exit_code == 0
+    assert "No autowire resources" in result.output
+
+
+@patch("autowire.cli.delete_security_group")
+@patch("autowire.cli.terminate_all_instances")
+@patch("autowire.cli.get_security_groups")
+@patch("autowire.cli.get_instances")
+def test_cleanup_with_resources(mock_instances, mock_sgs, mock_terminate, mock_del_sg):
+    mock_instances.return_value = [
+        InstanceStatus(
+            instance_id="i-abc123",
+            public_ip="1.2.3.4",
+            instance_type="t3.micro",
+            launch_time="2026-03-20",
+        )
+    ]
+    mock_sgs.return_value = [{"GroupId": "sg-111", "GroupName": "autowire_wg"}]
+    mock_terminate.return_value = ["i-abc123"]
+    mock_del_sg.return_value = True
+
+    result = runner.invoke(app, ["cleanup", "--region", "us-east-1", "-y"])
+    assert result.exit_code == 0
+    assert "Terminated 1 instance" in result.output
+    assert "Deleted security group sg-111" in result.output
+    assert "Cleanup complete" in result.output
+    mock_terminate.assert_called_once_with("us-east-1", ["i-abc123"])
+
+
+@patch("autowire.cli.delete_keypair")
+@patch("autowire.cli.terminate_all_instances")
+@patch("autowire.cli.get_keypairs")
+@patch("autowire.cli.get_security_groups")
+@patch("autowire.cli.get_instances")
+def test_cleanup_include_keys(mock_instances, mock_sgs, mock_kps, mock_terminate, mock_del_kp):
+    mock_instances.return_value = []
+    mock_sgs.return_value = []
+    mock_kps.return_value = [{"KeyPairId": "key-111", "KeyName": "us-east-1_vpnkey"}]
+    mock_terminate.return_value = []
+    mock_del_kp.return_value = True
+
+    result = runner.invoke(app, ["cleanup", "--region", "us-east-1", "-y", "--include-keys"])
+    assert result.exit_code == 0
+    assert "Deleted keypair us-east-1_vpnkey" in result.output

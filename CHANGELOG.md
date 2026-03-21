@@ -1,5 +1,13 @@
 # Changelog
 
+## [0.2.0] - 2026-03-20
+
+### Added
+- `autowire cleanup` command to remove all autowire-tagged resources in a region
+- `--include-keys` flag for cleanup to optionally delete keypairs
+- `Project=autowire` tags on security groups and keypairs at creation time
+- Lookup functions for tagged security groups and keypairs
+
 ## [0.1.0] - 2026-03-20
 
 ### Added

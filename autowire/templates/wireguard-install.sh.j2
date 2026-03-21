@@ -167,7 +167,7 @@ AllowedIPs = 10.7.0.2/32
 # END_PEER ${CLIENT}
 EOF
 
-cat << EOF > ~/"${CLIENT}".conf
+cat << EOF > /tmp/"${CLIENT}".conf
 [Interface]
 Address = 10.7.0.2/24
 DNS = ${DNS}
@@ -185,4 +185,4 @@ EOF
 systemctl enable --now wg-quick@wg0.service
 
 echo "WireGuard installation complete."
-echo "Client config: ~/${CLIENT}.conf"
+echo "Client config: /tmp/${CLIENT}.conf"

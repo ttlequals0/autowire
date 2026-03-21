@@ -18,5 +18,4 @@ build/
 .pytest_cache/
 autowire.toml
 uv.lock
-CLAUDE.MD
 CLAUDE.md
